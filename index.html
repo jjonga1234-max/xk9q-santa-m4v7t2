@@ -274,7 +274,7 @@ function deviceSpeak(text,onStart){return new Promise(res=>{
  u.onstart=()=>{if(onStart)onStart()};u.onend=done;u.onerror=done;setTimeout(done,text.length*280+3500);
  try{speechSynthesis.cancel();speechSynthesis.speak(u)}catch(e){done()}})}
 // 녹음 목소리
-const REC_DUR={"01": 9.95, "02": 4.71, "03": 11.67, "04": 7.65, "05": 6.28, "06a": 9.34, "06b": 4.7, "07": 9.47, "08": 5.03, "09": 6.91, "10": 3.15, "11": 16.12, "12": 9.86, "13": 13.83};
+const REC_DUR={"01": 9.95, "02": 4.71, "03": 19.53, "04": 6.28, "05": 9.34, "06a": 9.37, "06b": 4.82, "07": 5.03, "08": 6.91, "09": 3.15, "10": 7.11, "11": 8.32, "12": 9.86, "13": 13.83};
 const DEF_GOOD='2026년 한 해 동안 부모님 말씀도 잘 듣고, 친구들과도 사이좋게, 씩씩하게 지냈구나.';
 const REC_LINES=n=>({
  '01':`호호호! 산타 할아버지란다. 크리스마스가 얼마 안 남았구나! 우리 ${n} 맞지?`,
