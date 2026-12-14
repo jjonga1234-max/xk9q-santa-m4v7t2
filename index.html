@@ -233,7 +233,7 @@ const chip=(id,state,txt)=>{const e=$('#'+id);e.className='chip '+(state||'');e.
 (async()=>{try{if(window.claude&&claude.use){tts=await claude.use('tts');if(tts&&tts.onState)tts.onState(({state})=>{if(state==='speaking'&&ttsCb)ttsCb()})}}catch(e){}chip('cTts',(cfg.rec!=='off'||tts)?'ok':'no',cfg.rec!=='off'?'산타 녹음 목소리 ✓':(tts?'산타 목소리 ✓':'산타 목소리 ✗ (기기 음성 사용)'))})();
 (async()=>{try{if(window.claude&&claude.use){dict=await claude.use('dictation')}}catch(e){}
 if(!dict&&!(window.claude&&claude.use)){dict=makeWebSpeech()}
-chip('cMic',dict?'ok':'no',dict?dict&&dict.web?'음성인식 ✓ (마이크 허용 필요)':'음성인식 ✓':'음성인식 ✗ (시간 맞춰 기다리기로 진행)');
+chip('cMic',dict?'ok':'no',dict?dict&&dict.web?'음성인식 ✓ (통화 전에 아래 마이크 테스트로 허용 먼저)':'음성인식 ✓':'음성인식 ✗ (시간 맞춰 기다리기로 진행)');
 if(dict){
  dict.onPartial(({text})=>{if(cur&&cur.listening){cur.partial=text;cur.show((cur.buf+' '+text).trim())}});
  dict.onFinal(({text})=>{if(cur&&cur.listening){cur.buf=(cur.buf+' '+text).trim();cur.partial='';cur.show(cur.buf);clearTimeout(cur.timer);cur.timer=setTimeout(()=>cur.finish(cur.buf),1700)}});
@@ -300,14 +300,21 @@ function recOK(id){
  if(id==='03'&&((cfg.good||'').trim()||DEF_GOOD)!==DEF_GOOD)return false;
  return true}
 function stopRec(){try{REC.pause()}catch(e){}}
+const recBusy=()=>!REC.paused&&!REC.ended;
+async function audioIdle(maxMs){const t=performance.now();while(recBusy()&&performance.now()-t<(maxMs||4000))await sleep(100)}
+// 녹음 재생: 'ended' 이벤트 대신 실제 재생 위치로 끝났는지 확인해요 (아이폰에서 이벤트가 먼저 오거나 재생이 끊겨도 안전)
 function playRec(id,onStart){return new Promise(res=>{
- let started=false,fin=false;
- const done=ok=>{if(fin)return;fin=true;clearTimeout(to);REC.onended=REC.onerror=REC.onplaying=null;res(ok)};
- const to=setTimeout(()=>done(started),(REC_DUR[id]||8)*1000+2500);
+ const dur=REC_DUR[id]||8,t0=performance.now();let started=false,fin=false,resumes=0,iv=null;
+ const done=ok=>{if(fin)return;fin=true;clearInterval(iv);REC.onplaying=REC.onerror=null;res(ok)};
+ const finished=()=>REC.ended||REC.currentTime>=((isFinite(REC.duration)&&REC.duration>0?REC.duration:dur)-0.2);
  REC.onplaying=()=>{if(!started){started=true;if(onStart)onStart()}};
- REC.onended=()=>done(true);
- REC.onerror=()=>done(started);
- try{REC.src='audio/'+id+'.mp3';REC.currentTime=0;const p=REC.play();if(p&&p.catch)p.catch(()=>done(false))}catch(e){done(false)}})}
+ REC.onerror=()=>{if(!started)done(false)};
+ iv=setInterval(()=>{if(fin)return;const el=(performance.now()-t0)/1000;
+  if(started&&finished())done(true);
+  else if(started&&REC.paused){if(resumes++<10){REC.play().catch(()=>{})}else done(true)} // 전화·알림 등으로 멈추면 이어서 재생
+  else if(!started&&el>5){try{REC.pause()}catch(e){}done(false)}
+  else if(el>dur+12)done(started)},250);
+ try{REC.src='audio/'+id+'.mp3';REC.currentTime=0;const p=REC.play();if(p&&p.catch)p.catch(()=>{if(!started)done(false)})}catch(e){done(false)}})}
 async function voice(text,onStart,id){
  const t=stripEmoji(text);if(!t)return;
  if(recOK(id)){if(await playRec(id,onStart))return}
@@ -356,7 +363,7 @@ async function say(text,opt){
  let started=false;
  const go=()=>{if(started)return;started=true;$('#santa').classList.add('talking');if(!thinking)setClip(opt.clip||'talk')};
  const fallback=setTimeout(go,1500);
- try{await voice(text,go,opt.id)}finally{clearTimeout(fallback);started=true;$('#santa').classList.remove('talking');if(!thinking&&!opt.keep)setClip('idle')}
+ try{await voice(text,go,opt.id);if(opt.id)await audioIdle(2500)}finally{clearTimeout(fallback);started=true;$('#santa').classList.remove('talking');if(!thinking&&!opt.keep)setClip('idle')}
 }
 $('#bVoice').onclick=async()=>{const m=$('#fVoice').value;cfg.voice=m;try{if(tts&&m!=='device')await tts.speak('호호호! 메리 크리스마스! 산타 할아버지란다.',{voice:m,rate:.9,language:'ko'});else await deviceSpeak('호호호! 메리 크리스마스! 산타 할아버지란다.')}catch(e){await deviceSpeak('호호호! 메리 크리스마스!')}};
 
@@ -383,7 +390,7 @@ $('#bStart').onclick=async()=>{
  show('wait');for(let i=5;i>0;i--){$('#count').textContent=i;await sleep(1000)}
  show('ring');ringStart();
 };
-$('#bAccept').onclick=()=>{ringStop();unlockVideos();try{speechSynthesis.speak(new SpeechSynthesisUtterance(''))}catch(e){}if(dict&&dict.prime)dict.prime();startCall()};
+$('#bAccept').onclick=()=>{ringStop();unlockVideos();try{speechSynthesis.speak(new SpeechSynthesisUtterance(''))}catch(e){}startCall()};
 
 // 입력
 const setMic=on=>{$('#mic').classList.toggle('live',on);$('#micHint').textContent=on?'듣고 있어요… 다 말하면 다시 눌러요':'눌러서 말해요'};
@@ -413,7 +420,7 @@ function listen(kind){return new Promise(resolve=>{
  if(!dict){startTimed(c,WAIT[kind]||9000);return} // 음성인식이 없는 기기: 말할 시간을 주고 자동으로 넘어가요
  if(dict.web){ // 질문이 끝나면 저절로 듣기 시작해요. 막히면 마이크 버튼을 한 번 눌러도 돼요
   c.auto=true;
-  c.restart=()=>{if(c.done||c.listening)return;dict.start().then(()=>{if(!c.done){c.listening=true;setMic(true)}}).catch(e=>{if(e&&e.code==='not_granted'&&!c.done){dict=null;startTimed(c,WAIT[kind]||9000)}})};
+  c.restart=async()=>{if(c.done||c.listening)return;await audioIdle(3000);if(c.done||c.listening)return;dict.start().then(()=>{if(!c.done){c.listening=true;setMic(true)}}).catch(e=>{if(e&&e.code==='not_granted'&&!c.done){dict=null;startTimed(c,WAIT[kind]||9000)}})};
   c.restart();
   c.wait=setTimeout(function chk(){if(c.done)return;if(c.listening&&(c.buf||c.partial)){c.wait=setTimeout(chk,4000);return}c.finish('')},(WAIT[kind]||9000)+5000);
  }else{c.wait=setTimeout(function chk(){if(c.done)return;if(c.listening){c.wait=setTimeout(chk,10000);return}c.finish('')},45000)}
