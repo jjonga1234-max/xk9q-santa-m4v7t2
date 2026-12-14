@@ -69,6 +69,9 @@ button{font:inherit;cursor:pointer;border:0;color:inherit}
 <div style="font-weight:700">녹음 소리 점검</div>
 <p class="note">번호를 누르면 그 대사가 나와요. 글과 소리가 다르면 번호를 알려 주세요. 이름이나 칭찬 문구를 바꾸면 01·03·07·13번은 녹음 대신 기기 음성으로 읽어요.</p>
 <div id="recList" style="display:flex;flex-direction:column;gap:6px"></div>
+<div style="font-weight:700;margin-top:14px">영상 점검</div>
+<p class="note">영상 이름을 누르면 이 기기에서 그 영상이 재생되는지 2초 뒤 결과를 보여 줘요.</p>
+<div id="vidList" style="display:flex;flex-wrap:wrap;gap:6px"></div>
 </div>
 <div class="card" id="lastCard" style="display:none"><div style="font-weight:700">지난 통화 기록</div><div id="lastLog" class="note"></div></div>
 <div style="width:100%;max-width:640px"><button class="btn main" id="bStart">📞 전화 걸기 (5초 뒤 벨이 울려요)</button>
@@ -364,9 +367,23 @@ function setThinking(on){thinking=on;$('#call').classList.toggle('thinking',on);
   if(clip==='gift'&&!v.ended){if(v.paused||Math.abs(v.currentTime-last)<0.05){if(++stall>=2){stall=0;playV(v)}}else stall=0;last=v.currentTime}},700)}}
 function waitClipEnd(n,ms){const v=vEl(n);return new Promise(res=>{if(v.ended){res();return}v.addEventListener('ended',()=>res(),{once:true});setTimeout(res,ms)})}
 CLIPS.forEach(n=>vEl(n).addEventListener('error',()=>$('#call').classList.add('novideo')));
+
+// 영상 감시: 화면에 나온 영상이 멈춰 있으면 다시 재생하고, 계속 멈추면 말하는 영상으로 바꿔요
+(function(){const last={};let stall=0,lastName='';
+ setInterval(()=>{const c=document.getElementById('call');if(!c||!c.classList.contains('on'))return;
+  const n=clip,v=vEl(n);if(!v)return;
+  if(n!==lastName){lastName=n;stall=0}
+  if(v.ended){stall=0;return}
+  const t=v.currentTime,adv=last[n]===undefined||Math.abs(t-last[n])>0.04;last[n]=t;
+  if(adv&&!v.paused){stall=0;return}
+  stall++;
+  if(stall===2)playV(v);
+  else if(stall===4){try{const tt=v.currentTime;v.load();v.currentTime=tt}catch(e){}playV(v)}
+  else if(stall>=7&&n!=='idle'&&n!=='talk'){stall=0;setClip('talk')}
+ },800)})();
 // 대사별 영상 연출: [시작초, 영상] — 녹음 대사가 재생될 때만 사용해요
 const PLAN={'01':[[0,'warm']],'02':[[0,'talk']],'03':[[0,'react'],[11.9,'ask']],'04':[[0,'talk']],'06a':[[0,'react']],'06b':[[0,'talk']],
- '07':[[0,'ask']],'08':[[0,'warm']],'09':[[0,'talk']],'10':[[0,'react']],'11':[[0,'ask']],'12':[[0,'warm']]};
+ '07':[[0,'ask']],'08':[[0,'warm']],'09':[[0,'talk']],'10':[[0,'react']],'11':[[0,'ask']],'12':[[0,'warm']],'13':[[0,'warm']]};
 async function say(text,opt){
  opt=opt||{};
  $('#bubbleText').textContent=text;logLine('s',text);
@@ -384,6 +401,14 @@ async function say(text,opt){
 $('#bVoice').onclick=async()=>{const m=$('#fVoice').value;cfg.voice=m;try{if(tts&&m!=='device')await tts.speak('호호호! 메리 크리스마스! 산타 할아버지란다.',{voice:m,rate:.9,language:'ko'});else await deviceSpeak('호호호! 메리 크리스마스! 산타 할아버지란다.')}catch(e){await deviceSpeak('호호호! 메리 크리스마스!')}};
 
 // 소리 점검
+
+(function(){const box=$('#vidList');if(!box)return;
+ ['idle','talk','gift','bye','warm','ask','react'].forEach(n=>{const b=document.createElement('button');b.className='btn';b.textContent=n;
+  b.onclick=()=>{const v=document.createElement('video');v.muted=true;v.playsInline=true;v.setAttribute('playsinline','');v.preload='auto';v.src='clips/'+n+'.mp4';
+   $('#micOut').textContent=n+' 확인 중…';let err='';v.onerror=()=>{err=' 오류코드 '+(v.error&&v.error.code)};
+   const p=v.play();if(p&&p.catch)p.catch(e=>{err=' 재생 거부: '+(e&&e.name)});
+   setTimeout(()=>{const ok=v.currentTime>0.3&&!v.paused;$('#micOut').textContent=n+': '+(ok?'재생 OK ('+v.currentTime.toFixed(1)+'초)':'안 움직여요'+err+' / 준비상태 '+v.readyState);try{v.pause();v.removeAttribute('src');v.load()}catch(e){}},2200)};
+  box.appendChild(b)})})();
 (function(){const box=$('#recList');if(!box)return;const lab={'01':'인사','02':'인사 못 들음','03':'칭찬+선물 질문','04':'선물 못 들음','05':'기다리는 말','06a':'선물 반응 A','06b':'선물 반응 B','07':'놀이 질문','08':'반응 1','09':'친구 질문','10':'반응 2','11':'밥·잠 질문','12':'반응 3','13':'작별','14':'안부 못 들음'};
  Object.keys(REC_DUR).forEach(id=>{const b=document.createElement('button');b.className='btn';b.style.textAlign='left';
   b.textContent=id+' · '+lab[id]+' ('+Math.round(REC_DUR[id])+'초)';
@@ -492,7 +517,7 @@ $('#bMic').onclick=()=>{if(!dict){chip('cMic','no','음성인식 ✗');return}
 
 // 통화 흐름
 function startCall(){
- aborted=false;log=[];gift='';$('#dLog').textContent='';show('call');$('#bubbleText').textContent='…';resetClips();$('#call').classList.remove('thinking');
+ aborted=false;log=[];gift='';$('#dLog').textContent='';show('call');$('#bubbleText').textContent='…';{const st=$('#vstage');st.style.transition='';st.style.opacity=''}resetClips();$('#call').classList.remove('thinking');
  picksOn=false;$('#call').classList.toggle('nosub',cfg.sub!=='on'&&(!!tts||'speechSynthesis' in window));
  t0=Date.now();clearInterval(callTimer);callTimer=setInterval(()=>{const s=Math.floor((Date.now()-t0)/1000);$('#timer').textContent=String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')},500);
  run().catch(e=>{if(e!=='abort')console.log(e)});
@@ -531,10 +556,22 @@ async function runRec(){
    if(j<p.length-1){await sleep(250);A()}
   }
  }
- await sayBye(L['13'],'13');A();
- // 작별 뒤: 아이의 인사를 기다렸다가 통화 종료 (말이 없으면 25초 뒤 자동 종료)
+ await say(L['13'],{id:'13',keep:true});A();
+ setClip('idle');
+ // 작별 뒤: 아이의 인사를 기다렸다가(말이 없으면 25초 뒤) 손 흔드는 마지막 장면 → 천천히 어두워지며 종료
  await Promise.race([listen('bye'),sleep(25000)]);A();
- await sleep(700);A();endCall(true);
+ await waveBye();A();
+ endCall(true);
+}
+async function waveBye(){
+ await sleep(250);if(aborted)return;
+ await setClip('bye');
+ const v=vEl('bye');
+ await new Promise(res=>{let d=false;const f=()=>{if(!d){d=true;res()}};v.addEventListener('ended',f,{once:true});setTimeout(f,10500);
+  const iv=setInterval(()=>{if(aborted||d){clearInterval(iv);return}if(v.currentTime>=9.3)f()},200)});
+ if(aborted)return;
+ const st=$('#vstage');st.style.transition='opacity 1.2s ease';st.style.opacity='0';
+ await sleep(1300);
 }
 async function run(){
  if(cfg.rec!=='off')return runRec();
